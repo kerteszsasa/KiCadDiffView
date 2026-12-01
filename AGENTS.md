@@ -17,7 +17,7 @@ cd KiCadDiffView
 ```
 
 Megnyitás: **http://localhost:8080**. A megadott könyvtár lehet egyetlen Git-repo
-vagy több repo közös gyökérmappája. A konkrét repo, projekt és két commit
+vagy több repo közös gyökérmappája. A konkrét repo, projekt és két revízió
 kiválasztása a böngészőben történik.
 
 Az első build internetkapcsolatot igényel. A Docker-image tartalmazza a KiCad 9-et,
@@ -99,12 +99,19 @@ ilyenkor megadható egy külön létrehozott üres könyvtár.
 
 1. Nyiss meg egy helyi Git-tárolót útvonalból, az előzményekből vagy a könyvtárböngészőből;
    publikus tárolóhoz használd a **Browse repositories → Public Git URL** fület.
-2. Válassz KiCad-projektet. A projektlista a Gitben követett `.kicad_pro` fájlokból készül.
+2. Válassz KiCad-projektet. A projektlista a Gitben követett `.kicad_pro` fájlokból készül;
+   helyi repónál az új, még nem követett, nem ignorált projektfájlok is megjelennek.
 3. Válassz régi és új commitot a két rádiógombos oszlopban, vagy írj be SHA-t/tag-et/branch-et.
    A lista a projekt könyvtárára szűrt; válthatsz az összes commitra, kereshetsz az üzenetekben,
    és további commitokat tölthetsz be.
    Egy commit fölé vitt egérnél buborékban megjelenik a teljes, többsoros üzenet,
    a teljes SHA, a szerző és a dátum.
+   Helyi módosításokhoz válaszd a lista tetején a **Working tree (uncommitted changes)**
+   sort, általában a **New** oldalon, az **Old** oldalon pedig a **HEAD**-et.
+   Előbb mentsd a fájlokat a KiCadban. A staged és unstaged módosítások, törlések,
+   valamint az új, még `git add` nélküli, nem ignorált fájlok is bekerülnek.
+   A munkapéldány mindkét oldalon kiválasztható; közvetlenül `WORKTREE` is beírható.
+   Publikus importált tárolónál továbbra is csak commitok választhatók.
 4. Indítsd az összehasonlítást. Az állapot és a hiba a felületen látszik.
 5. A mentett eredmények később újranyithatók. Az azonos bemenet és feldolgozóverzió
    kész eredményét újra felhasználjuk; törlés után újragenerálható.
@@ -114,10 +121,22 @@ föléjük vitt egérnél a teljes üzenet és azonosító látható. Új eredm�
 ezeket az adatokat a diff mellé mentjük. Korábbi eredményeknél a repóból
 olvassuk be őket; ha az már nem elérhető, az azonosító marad látható.
 
+Munkapéldánynál a **Working tree (uncommitted changes)** címke szerepel; a buborék
+a pillanatkép készítési idejét, tartalmi azonosítóját és az akkori HEAD-et mutatja.
+A pillanatkép a generálás kérésekor, még a feldolgozási sor előtt készül a data alá.
+A későbbi mentések nem változtatják meg a várakozó vagy mentett diffet; az újabb
+generálás az új tartalmat használja. Azonos tartalom és HEAD esetén az eredmény
+újrahasználható. A forrásfájlokat és a Git indexet nem módosítjuk.
+
 **Schematics / PCB:** Overlay, Side by Side, Swipe, Colored; nagyítás, egérgörgő,
 mozgatás, illesztés; fájl- és rajzlapválasztó, minden PCB-réteg kapcsolóval.
 A szokásos külső rétegek alapból bekapcsoltak; a belső/egyedi rétegek is elérhetők.
 A réteg neve melletti kijelölés felülre emeli az aktív réteget.
+
+**Overlay Auto:** a csúszka jobb oldalán az **Auto** jelölőnégyzet automatikusan
+oda-vissza mozgatja az Old/New átmenetet, irányonként 500 ms alatt. A jelenlegi
+pozícióból indul; kikapcsoláskor ott áll meg. Kézi csúsztatás, másik nézet vagy
+eredmény megnyitása, illetve a böngészőlap elrejtése leállítja az automatikát.
 
 **Colored:** új `#40FF40`, régi `#880808`, változatlan `#807F7F`. A színezés
 rétegenként készül, önálló SVG-maszkokkal, külső képhivatkozások és fix méretű
@@ -191,7 +210,10 @@ schematic a projekt nevével egyező fájl; a kiválasztott könyvtár közvetle
 külön grafikus fájlként jelennek meg. A Components PCB-lista a projekttel egyező
 nevű PCB alkatrészeit mutatja. Régi `.sch`, privát távoli tárolók, nem inicializált
 submodule-ok/LFS-pontok és a repón kívüli schematic-lapok nem támogatottak.
-A nem commitolt módosítások nem részei a diffnek.
+A nem commitolt módosítások a helyi **Working tree** kiválasztásával diffelhetők.
+A Git által ignorált, nem követett fájlok kimaradnak. A munkapéldány-pillanatkép
+nem jár be submodule-okat, és elutasítja a repón kívülre vagy Git-metaadatokra
+mutató szimbolikus linkeket, illetve a szimbolikus linkre cserélt szülőkönyvtárakat.
 
 A teljes lapos vászon miatt lehet üres terület a terv körül; nagyítással lehet
 ráközelíteni. Nagy projekteknél a vektoros Colored SVG-k mérete jelentős lehet;

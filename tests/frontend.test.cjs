@@ -53,3 +53,5 @@ console.log('PASS: component detail fields are not duplicated');
 require('./theme.test.cjs');
 
 require('./remote_frontend.test.cjs');
+require('./working_tree_frontend.test.cjs');
+require('./overlay_auto.test.cjs');

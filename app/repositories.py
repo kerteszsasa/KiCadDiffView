@@ -4,6 +4,9 @@ import os
 import subprocess
 import tarfile
 
+from .storage import now
+from .working_tree import capture_working_tree, working_tree_revision
+
 
 COMMIT_FORMAT = '%H%x00%aI%x00%an%x00%s%x00%B'
 
@@ -89,8 +92,11 @@ class Repositories:
 
     def projects(self, value):
         repo = self.repository(value)
-        names = self.git(repo, 'ls-files', '-z', '--', '*.kicad_pro').decode().split('\0')
-        return [{'path': name, 'name': Path(name).stem} for name in names
+        args = ['ls-files', '--cached']
+        if not repo.is_relative_to(self.data):
+            args += ['--others', '--exclude-standard']
+        names = self.git(repo, *args, '-z', '--', '*.kicad_pro').decode().split('\0')
+        return [{'path': name, 'name': Path(name).stem} for name in sorted(set(names))
                 if name and not any('backup' in part.lower() for part in Path(name).parts)]
 
     def resolve(self, repo, ref):
@@ -117,7 +123,21 @@ class Repositories:
             if directory != '.':
                 args.append(directory+'/')
         result = _decode_commits(self.git(repo, *args))
-        return {'commits': result[:limit], 'more': len(result) > limit}
+        return {'commits': result[:limit], 'more': len(result) > limit,
+                'working_tree': None if repo.is_relative_to(self.data) else working_tree_revision()}
+
+    def snapshot_working_tree(self, value, destination):
+        repo = self.repository(value)
+        if repo.is_relative_to(self.data):
+            raise ValueError('Working tree comparisons are only available for local repositories.')
+        destination = Path(destination).resolve()
+        if destination == self.data or not destination.is_relative_to(self.data):
+            raise ValueError('Working tree snapshots can only be created inside the data directory.')
+        parent = self.resolve(repo, 'HEAD')
+        digest = capture_working_tree(repo, destination, self.git)
+        if self.resolve(repo, 'HEAD') != parent:
+            raise ValueError('HEAD changed while capturing the working tree. Try again.')
+        return {'digest': digest, 'parent': parent, 'captured': now()}
 
     def snapshot(self, value, sha, destination):
         repo = self.repository(value)

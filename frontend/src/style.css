@@ -824,7 +824,7 @@ button.primary:hover:not(:disabled) {
   white-space: nowrap;
 }
 
-.range-control input {
+.range-control input[type=range] {
   width: 500px;
   min-width: 60px;
 }

@@ -32,7 +32,7 @@ egyeztetni kell, még későbbi módosítási kérés esetén is.
 - Docker alatt a repógyökér kötelezően read-only bind mount.
 - Külön írható `data` mount: adatbázis, munkapéldányok, exportok, képek,
   ideiglenes fájlok, gyorsítótárak, összehasonlítási előzmények.
-- A forrásrepó nem változhat; mindkét commit teljes, önálló pillanatképén dolgozunk.
+- A forrásrepó nem változhat; mindkét revízió teljes, önálló pillanatképén dolgozunk.
 - A mentett eredmények újranyithatók és törölhetők; a törlés csak saját adatokat érint.
 - Python háttérszolgáltatás FastAPI adapterrel; TypeScript böngészős felület.
   KiCad 9 és Git szükséges az exporthoz; Dockerben ezek beépített függőségek.
@@ -61,14 +61,42 @@ egyeztetni kell, még későbbi módosítási kérés esetén is.
 ## Munkamenet
 
 Repóválasztás könyvtárböngészővel, útvonalbevitellel és előzményekkel. KiCad-projekt
-választás, majd két commit: alapból projektkönyvtárra szűrt előzmények, keresés,
+választás, majd két revízió: alapból projektkönyvtárra szűrt előzmények, keresés,
 összes commit és közvetlen SHA-bevitel. A referenciák indításkor teljes SHA-ra
 oldódnak. Generálás állapotjelzéssel és hibaüzenettel, automatikus mentéssel.
+
+Helyi repónál a lista elején **Working tree (uncommitted changes)** választható
+az Old vagy New oldalon; közvetlen hivatkozása `WORKTREE`. A lemezre mentett
+állapotot jelenti: staged/unstaged módosítások, törlések, valamint új, Git által
+nem ignorált fájlok is részei, `git add` nélkül. Az új, nem ignorált `.kicad_pro`
+fájlok is választhatók. Keresés és lapozás csak a commitokra vonatkozik.
+A KiCadban előbb menteni kell; a még csak memóriában levő szerkesztés nem látszik.
+
+A munkapéldány másolata a generálás kérésekor, a sorba állítás előtt készül a
+data alatt. A feldolgozás és a mentett diff ezt az állandó másolatot használja.
+A tartalmi SHA-256 és az akkori HEAD az eredményazonosító része: azonos bemenet
+újrahasználható, későbbi fájlmódosítás új eredményt ad. A mentett metaadat a
+készítés idejét, a tartalmi azonosítót és a HEAD-et tartalmazza; ezek a munkapéldány
+fejlécének buborékjában látszanak. Sikertelen munkapéldány-diff újrapróbálásakor
+az aktuálisan mentett fájlokból új pillanatkép készül.
+
+A forrás és a Git index csak olvasható; nincs staging, commit vagy checkout.
+Git-metaadatok és submodule-könyvtárak nem kerülnek a pillanatképbe. A repón
+belüli fájllinkek a másolaton belülre mutatnak; a kívülre/Git-metaadatra mutató
+linkeket, linkre cserélt szülőkönyvtárakat és speciális fájlokat elutasítjuk.
+Másolás közben észlelt módosításnál újrapróbálást kérő hiba jelenik meg.
+Publikus importált repóknál továbbra is csak commitok választhatók.
 
 ## Grafikus összehasonlítás
 
 - Fő fülek: Schematics, PCB, Components.
 - Overlay, Side by Side, Swipe és Colored nézet.
+- Overlay: a csúszkától jobbra **Auto** jelölőnégyzet. Bekapcsolva az aktuális
+  pozícióból indulva folyamatosan oda-vissza mozgatja az átmenetet; egy teljes
+  irány 500 ms, egy oda-vissza ciklus 1000 ms. A százalék és a rajzok átlátszósága
+  együtt frissül. Kikapcsoláskor vagy kézi csúsztatáskor az aktuális helyen megáll;
+  másik nézet/eredmény megnyitása és a böngészőlap elrejtése is leállítja.
+  Az animáció a már betöltött képeket frissíti, a nézet újraépítése nélkül.
 - Fájl-, rajzlap- és rétegválasztó, nagyítás, mozgatás, szinkronizált nézetek.
 - Minden PCB-réteg, belső és egyedi nevű rétegek is; külön ki-be kapcsolhatók.
 - Közös fizikai origó, vászon és lépték minden revízióhoz/réteghez.

@@ -40,7 +40,8 @@ function show(id:string,visible:boolean):void {get(id).hidden=!visible;}
 function value(id:string):string{return get<HTMLInputElement>(id).value;}
 function checked(id:string):boolean{return get<HTMLInputElement>(id).checked;}
 function errorMessage(error:unknown):string {return error instanceof Error?error.message:String(error);}
-function commitTooltip(commit:Commit):string {return `${commit.message||commit.subject}\n\n${commit.sha}\n${commit.author} · ${commit.date}`;}
+function commitTooltip(commit:Commit):string {return commit.sha==='WORKTREE'?`${commit.subject}\n\n${commit.message}`:`${commit.message||commit.subject}\n\n${commit.sha}\n${commit.author} · ${commit.date}`;}
+function revisionLabel(ref:string):string {return ref==='WORKTREE'?'Working tree':ref.slice(0,10);}
 function store(key:string,data:string):void {try{localStorage.setItem(key,data);}catch{/* Private browser storage can be unavailable. */}}
 function recall(key:string):string {try{return localStorage.getItem(key)??'';}catch{return '';}}
 async function api<T>(path:string,options:RequestInit={}):Promise<T> {
@@ -57,6 +58,7 @@ function button(text:string,action:()=>void,className=''):HTMLButtonElement {con
 const statusNames:Record<string,string>={added:'Added',removed:'Removed',changed:'Changed',unchanged:'Unchanged',queued:'Queued',running:'Processing',ready:'Ready',error:'Error'};
 const defaults=new Set(['F.Cu','B.Cu','F.SilkS','B.SilkS','Edge.Cuts']);
 let roots:string[]=[],repo='',projects:Project[]=[],commits:Commit[]=[],commitMore=false,commitLoading=false;
+let workingTree:Commit|null=null;
 const refreshingRemotes=new Set<string>();
 const recentSources=new Map<string,Source>();
 let remoteRequest=0,remoteMutation=0,recentRequest=0;
@@ -70,6 +72,7 @@ let zoom=1,pan={x:0,y:0},browseData:Browse|null=null,pollTimer:ReturnType<typeof
 let selectionLoading=false,lastJobStamp='';
 const expanded=new Set<string>();
 let resizeObserver:ResizeObserver|undefined;
+let blendFrame:number|undefined;
 
 function workflowStatus(message:string,isError=false):void {get('workflow-status').textContent=message;get('workflow-status').classList.toggle('error-text',isError);}
 function updateGenerate():void {get<HTMLButtonElement>('generate').disabled=!repo||!value('project')||!value('base-ref').trim()||!value('head-ref').trim();}
@@ -85,7 +88,7 @@ async function openRepo(path:string,preserveProject=false):Promise<void>{
   if(!path.trim())return;
   if(path.trim()===sourceInfo.source_url&&repo)path=repo;
   const previousProject=preserveProject?value('project'):'';
-  const request=++repoRequest;++commitRequest;repo='';sourceInfo={};projects=[];commits=[];
+  const request=++repoRequest;++commitRequest;repo='';sourceInfo={};projects=[];commits=[];workingTree=null;
   get<HTMLSelectElement>('project').replaceChildren(option('Loading projects…',''));get<HTMLSelectElement>('project').disabled=true;
   get<HTMLButtonElement>('repo-load').disabled=true;get('commit-list').replaceChildren(element('p','empty-small','Loading commits…'));updateGenerate();workflowStatus('Opening repository…');
   try {
@@ -103,27 +106,27 @@ async function openRepo(path:string,preserveProject=false):Promise<void>{
 }
 async function loadCommits(append=false):Promise<void>{
   const request=++commitRequest;
-  if(!repo||!value('project')){commitLoading=false;commits=[];renderCommits();return;}
+  if(!repo||!value('project')){commitLoading=false;commits=[];workingTree=null;renderCommits();return;}
   commitLoading=true;
   if(!append){commits=[];get('commit-list').replaceChildren(element('p','empty-small','Loading commits…'));}
   get<HTMLButtonElement>('commits-more').disabled=true;
   const query=new URLSearchParams({repo,project:value('project'),all:checked('all-commits')?'1':'0',q:value('commit-query'),offset:String(append?commits.length:0)});
   try {
-    const result=await api<{commits:Commit[];more:boolean}>(`/api/commits?${query}`);
+    const result=await api<{commits:Commit[];more:boolean;working_tree?:Commit|null}>(`/api/commits?${query}`);
     if(request!==commitRequest)return;
-    commits=append?[...commits,...result.commits]:result.commits;commitMore=result.more;renderCommits();
+    commits=append?[...commits,...result.commits]:result.commits;workingTree=result.working_tree??null;commitMore=result.more;renderCommits();
   }catch(error){if(request===commitRequest){workflowStatus(errorMessage(error),true);if(!append)get('commit-list').replaceChildren(button('Reload commits',()=>void loadCommits(false),'secondary wide'));}}
   finally{if(request===commitRequest){commitLoading=false;get<HTMLButtonElement>('commits-more').disabled=false;}}
 }
 function renderCommits():void {
   const list=get('commit-list');list.replaceChildren();
-  if(!commits.length)list.append(element('p','empty-small','No matching commits.'));
-  commits.forEach(commit=>{
+  const revisions=workingTree?[workingTree,...commits]:commits;
+  revisions.forEach(commit=>{
     const row=element('div','commit-row'),info=element('div','commit-info');
     row.title=commitTooltip(commit);
-    info.append(element('span','commit-subject',commit.subject));const meta=element('span','commit-meta',`${commit.sha.slice(0,8)} · ${commit.author} · ${commit.date.slice(0,10)}`);info.append(meta);row.append(info);
+    info.append(element('span','commit-subject',commit.subject));const meta=element('span','commit-meta',commit.sha==='WORKTREE'?'Saved files · Includes untracked files':`${commit.sha.slice(0,8)} · ${commit.author} · ${commit.date.slice(0,10)}`);info.append(meta);row.append(info);
     const choices=element('div','commit-choices');(['base','head'] as const).forEach(side=>{const input=element('input');input.type='radio';input.name=`commit-${side}`;input.value=commit.sha;input.checked=value(`${side}-ref`)===commit.sha;input.setAttribute('aria-label',`${side==='base'?'Old':'New'} revision: ${commit.subject}, ${commit.sha.slice(0,8)}`);input.addEventListener('change',()=>{get<HTMLInputElement>(`${side}-ref`).value=commit.sha;updateGenerate();});choices.append(input);});row.append(choices);list.append(row);
-  });show('commits-more',commitMore);
+  });if(!commits.length)list.append(element('p','empty-small','No matching commits.'));show('commits-more',commitMore);
 }
 async function generate():Promise<void>{
   if(!repo||!value('project'))return;
@@ -147,18 +150,19 @@ function renderHistory():void{
     const open=button('',()=>void selectJob(job.id),'history-open');
     open.append(element('strong','',job.input.project.split('/').pop()||job.input.project));
     open.append(element('span','history-source',repositoryLabel(job.input)));
-    open.append(element('span','history-refs',`${job.input.base.slice(0,10)} → ${job.input.head.slice(0,10)}`));
+    open.append(element('span','history-refs',`${revisionLabel(job.input.base)} → ${revisionLabel(job.input.head)}`));
     const meta=element('span','history-meta');meta.append(element('span',`job-state state-${job.status}`,statusNames[job.status]),element('span','',new Date(job.created).toLocaleString('en-GB',{month:'short',day:'numeric',hour:'2-digit',minute:'2-digit'})));open.append(meta);
     row.append(open);const remove=button('×',()=>void deleteJob(job),'history-delete');remove.setAttribute('aria-label',`Delete comparison: ${job.input.project}`);remove.title='Delete comparison';remove.disabled=job.status==='queued'||job.status==='running';row.append(remove);list.append(row);
   });
 }
 async function deleteJob(job:Job):Promise<void>{
   if(job.status==='running'||job.status==='queued')return;
-  if(!window.confirm(`Delete this saved comparison?\n${job.input.project}\n${job.input.base} → ${job.input.head}`))return;
+  if(!window.confirm(`Delete this saved comparison?\n${job.input.project}\n${revisionLabel(job.input.base)} → ${revisionLabel(job.input.head)}`))return;
   try{await api(`/api/comparisons/${encodeURIComponent(job.id)}`,{method:'DELETE'});jobs=jobs.filter(item=>item.id!==job.id);if(selectedJob===job.id){++jobRequest;selectedJob='';manifest=null;lastJobStamp='';store('kicaddiffview.job','');history.replaceState(null,'',location.pathname+location.search);show('welcome',true);show('job-progress',false);show('result',false);}renderHistory();}
   catch(error){notify(errorMessage(error));}
 }
 async function selectJob(id:string,background=false):Promise<void>{
+  if(!background)stopAutoBlend();
   const request=++jobRequest;selectedJob=id;selectionLoading=true;renderHistory();
   if(!background){manifest=null;show('welcome',false);show('result',false);show('job-progress',true);get('job-title').textContent='Loading comparison';get('job-message').textContent='';show('job-spinner',true);show('job-retry',false);store('kicaddiffview.job',id);history.replaceState(null,'',`#comparison=${encodeURIComponent(id)}`);}
   try{
@@ -223,7 +227,7 @@ function clearDeletedRemote(remote:Remote):void {
   ++remoteMutation;refreshingRemotes.delete(remote.id);
   if(pendingRemote===remote.id)pendingRemote='';
   if(repo===remote.path||sourceInfo.remote_repo_id===remote.id){
-    ++repoRequest;++commitRequest;repo='';sourceInfo={};projects=[];commits=[];commitMore=false;commitLoading=false;
+    ++repoRequest;++commitRequest;repo='';sourceInfo={};projects=[];commits=[];workingTree=null;commitMore=false;commitLoading=false;
     get<HTMLInputElement>('repo-path').value='';get<HTMLSelectElement>('project').replaceChildren(option('Open a repository first',''));get<HTMLSelectElement>('project').disabled=true;
     get('commit-list').replaceChildren(element('p','empty-small','Repository commits will appear here.'));get<HTMLButtonElement>('repo-load').disabled=false;show('commits-more',false);workflowStatus('');updateGenerate();
   }
@@ -288,7 +292,7 @@ function renderResult():void {
   get('result-project').textContent=manifest.project;get('result-repo').textContent=repositoryLabel(manifest);
   for(const side of ['base','head'] as const){
     const node=get(`result-${side}`),commit=manifest.revisions?.[side];
-    node.textContent=commit?.subject||manifest[side];node.title=commit?commitTooltip(commit):manifest[side];
+    node.textContent=commit?.subject||(manifest[side]==='WORKTREE'?'Working tree (uncommitted changes)':manifest[side]);node.title=commit?commitTooltip(commit):manifest[side];
   }
   get('sch-count').textContent=String(manifest.files.filter(file=>file.type==='sch').length);get('pcb-count').textContent=String(manifest.files.filter(file=>file.type==='pcb').length);
   get('component-count').textContent=String((manifest.components.sch?.length??0)+(manifest.components.pcb?.length??0));
@@ -297,7 +301,7 @@ function renderResult():void {
 function renderTab():void {
   document.querySelectorAll<HTMLButtonElement>('[data-tab]').forEach(node=>{const active=node.dataset.tab===tab;node.classList.toggle('active',active);node.setAttribute('aria-pressed',String(active));});
   show('graphic-panel',tab!=='components');show('components-panel',tab==='components');
-  if(tab==='components'){renderComponents();return;}
+  if(tab==='components'){stopAutoBlend();renderComponents();return;}
   const files=manifest?.files.filter(file=>file.type===tab)??[],select=get<HTMLSelectElement>('file-select');select.replaceChildren();
   files.forEach(file=>select.append(option(file.name,file.id)));select.disabled=!files.length;
   if(!files.length)select.append(option('No graphics of this type',''));
@@ -329,12 +333,12 @@ function changeZoom(factor:number,anchor?:{x:number;y:number}):void{
   const next=Math.min(32,Math.max(.1,zoom*factor)),ratio=next/zoom;
   if(anchor){pan.x=anchor.x-(anchor.x-pan.x)*ratio;pan.y=anchor.y-(anchor.y-pan.y)*ratio;}zoom=next;applyTransform();
 }
-function addImage(parent:HTMLElement,path:string,opacity:number):void {
+function addImage(parent:HTMLElement,path:string,opacity:number):HTMLImageElement|undefined {
   if(!manifest)return;const image=element('img','layer-image');image.alt='';image.draggable=false;image.decoding='async';image.src=assetUrl(manifest.id,path);image.style.opacity=String(opacity);
-  image.addEventListener('error',()=>{if(image.isConnected){get('graphic-status').textContent='An SVG file could not be loaded. Check the server log.';image.classList.add('image-failed');}});parent.append(image);
+  image.addEventListener('error',()=>{if(image.isConnected){get('graphic-status').textContent='An SVG file could not be loaded. Check the server log.';image.classList.add('image-failed');}});parent.append(image);return image;
 }
 function imageSide(parent:HTMLElement,items:Item[],side:'before'|'after',opacity=1):boolean {
-  let any=false;for(const item of items){const path=item[side];if(path){addImage(parent,path,opacity*(tab==='pcb'?.65:1));any=true;}}return any;
+  let any=false;for(const item of items){const path=item[side];if(path){const image=addImage(parent,path,opacity*(tab==='pcb'?.65:1));if(image&&mode==='overlay')image.dataset.overlaySide=side;any=true;}}return any;
 }
 function makeViewport(items:Item[],side?:'before'|'after'):HTMLElement {
   const viewport=element('div','viewport'),plane=element('div','image-plane');viewport.tabIndex=0;viewport.setAttribute('aria-label',side==='before'?'Old revision drawing':side==='after'?'New revision drawing':'Comparison drawing');
@@ -361,17 +365,45 @@ function updateSwipe():void {
   document.querySelectorAll<HTMLElement>('.swipe-after').forEach(node=>node.style.clipPath=clips.after);
   document.querySelectorAll<HTMLElement>('.swipe-divider').forEach(node=>node.style.left=`${amount}%`);
 }
+function updateBlend():void {
+  const amount=Number(value('blend')),alpha=amount/100,layerOpacity=tab==='pcb'?.65:1;
+  get('blend-value').textContent=`${Math.round(amount)}%`;
+  document.querySelectorAll<HTMLImageElement>('[data-overlay-side]').forEach(image=>{
+    image.style.opacity=String((image.dataset.overlaySide==='before'?1-alpha:alpha)*layerOpacity);
+  });
+}
+function stopAutoBlend():void {
+  if(blendFrame!==undefined)cancelAnimationFrame(blendFrame);
+  blendFrame=undefined;get<HTMLInputElement>('blend-auto').checked=false;
+}
+function startAutoBlend():void {
+  stopAutoBlend();
+  const visible=()=>mode==='overlay'&&tab!=='components'&&!!manifest&&!get('result').hidden&&!document.hidden&&getItems().length>0;
+  if(!visible())return;
+  get<HTMLInputElement>('blend-auto').checked=true;
+  const started=performance.now(),initial=Math.min(100,Math.max(0,Number(value('blend'))))*5;
+  const animate=(timestamp:number):void=>{
+    if(!visible()){stopAutoBlend();return;}
+    // A triangle wave gives a 500 ms traversal in each direction, even when
+    // frames are delayed. Offset by the current slider position to avoid jumps.
+    const phase=(initial+timestamp-started)%1000;
+    get<HTMLInputElement>('blend').value=String(Math.round((phase<=500?phase:1000-phase)/5));
+    updateBlend();blendFrame=requestAnimationFrame(animate);
+  };
+  blendFrame=requestAnimationFrame(animate);
+}
 function renderGraphics():void {
+  if(mode!=='overlay'||!manifest)stopAutoBlend();
   document.querySelectorAll<HTMLButtonElement>('[data-mode]').forEach(node=>{node.classList.toggle('active',node.dataset.mode===mode);node.setAttribute('aria-pressed',String(node.dataset.mode===mode));});
   show('blend-control',mode==='overlay');show('swipe-control',mode==='swipe');show('color-legend',mode==='colored');
   const viewer=get('viewer');viewer.replaceChildren();viewer.classList.toggle('side-by-side',mode==='side');resizeObserver?.disconnect();
   const file=currentFile(),items=getItems();
-  if(!file){viewer.append(element('div','empty-view','This comparison has no graphics of this type.'));get('graphic-status').textContent='';return;}
-  if(!items.length){viewer.append(element('div','empty-view',tab==='pcb'?'Select at least one layer to display.':'No sheet to display.'));get('graphic-status').textContent=file.path;return;}
+  if(!file){stopAutoBlend();viewer.append(element('div','empty-view','This comparison has no graphics of this type.'));get('graphic-status').textContent='';return;}
+  if(!items.length){stopAutoBlend();viewer.append(element('div','empty-view',tab==='pcb'?'Select at least one layer to display.':'No sheet to display.'));get('graphic-status').textContent=file.path;return;}
   if(mode==='side')viewer.append(makeViewport(items,'before'),makeViewport(items,'after'));else viewer.append(makeViewport(items));
   const missingOld=items.every(item=>!item.before),missingNew=items.every(item=>!item.after);
   get('graphic-status').textContent=`${file.path}${tab==='sch'?` · ${items[0].name}`:` · Layers: ${items.length}`}${missingOld?' · Old revision: sheet or layer absent':''}${missingNew?' · New revision: sheet or layer absent':''}`;
-  updateSwipe();planeSize();if(typeof ResizeObserver!=='undefined'){resizeObserver=new ResizeObserver(planeSize);resizeObserver.observe(viewer);}
+  updateBlend();updateSwipe();planeSize();if(typeof ResizeObserver!=='undefined'){resizeObserver=new ResizeObserver(planeSize);resizeObserver.observe(viewer);}
 }
 
 function componentOptions():ComponentOptions{return {query:value('component-query'),status:value('component-status'),includeDnp:checked('include-dnp'),includeBom:checked('include-bom'),placement:checked('include-placement')};}
@@ -442,7 +474,9 @@ function bind():void {
   document.querySelectorAll<HTMLButtonElement>('[data-mode]').forEach(node=>node.addEventListener('click',()=>{mode=node.dataset.mode as Mode;renderGraphics();}));
   get('file-select').addEventListener('change',()=>{if(tab==='components')return;selectedFiles[tab]=value('file-select');selectFile();});get('page-select').addEventListener('change',()=>{pageId=value('page-select');resetView();renderGraphics();});
   get('layers-all').addEventListener('click',()=>{visibleLayers=new Set((currentFile()?.layers??[]).map(layer=>layer.id));renderLayers();renderGraphics();});get('layers-none').addEventListener('click',()=>{visibleLayers.clear();renderLayers();renderGraphics();});
-  get('blend').addEventListener('input',()=>{get('blend-value').textContent=`${value('blend')}%`;renderGraphics();});get('swipe').addEventListener('input',updateSwipe);
+  get('blend').addEventListener('input',()=>{stopAutoBlend();updateBlend();});get('swipe').addEventListener('input',updateSwipe);
+  get('blend-auto').addEventListener('change',()=>{if(checked('blend-auto'))startAutoBlend();else stopAutoBlend();});
+  document.addEventListener('visibilitychange',()=>{if(document.hidden)stopAutoBlend();});
   get('zoom-in').addEventListener('click',()=>changeZoom(1.25));get('zoom-out').addEventListener('click',()=>changeZoom(.8));get('zoom-fit').addEventListener('click',resetView);
   document.querySelectorAll<HTMLButtonElement>('[data-component-type]').forEach(node=>node.addEventListener('click',()=>{componentType=node.dataset.componentType as Kind;renderComponents();}));
   get('component-query').addEventListener('input',debounce(renderComponents,120));['component-status','include-dnp','include-bom','include-placement','equal-fields'].forEach(id=>get(id).addEventListener('change',renderComponents));

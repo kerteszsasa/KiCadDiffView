@@ -8,12 +8,14 @@ import re
 import shutil
 import subprocess
 import threading
+import tempfile
 
 from .components import extract_components, compare_components
 from .rendering import Exporter
 from .repositories import Repositories
 from .remotes import ManagedRepos
 from .storage import Store, now
+from .working_tree import WORKTREE, working_tree_revision
 
 VERSION = '0.1.0'
 PIPELINE_VERSION = 'svg-components-4'
@@ -198,6 +200,9 @@ class Application:
     def _revision_details(self, payload):
         revisions = {}
         for side in ('base','head'):
+            if payload[side] == WORKTREE and payload.get('working_tree'):
+                revisions[side] = working_tree_revision(payload['working_tree'])
+                continue
             try:
                 revisions[side] = self.repositories.commit(payload['repo'], payload[side])
             except (ValueError, OSError):
@@ -215,18 +220,38 @@ class Application:
         self._source_available(payload.get("repo", ""))
         repo = str(self.repositories.repository(payload.get('repo', '')))
         project = self.repositories.project(payload.get('project', ''))
-        base = self.repositories.resolve(repo, payload.get('base'))
-        head = self.repositories.resolve(repo, payload.get('head'))
+        refs = {side: payload.get(side, '').strip() if isinstance(payload.get(side), str) else ''
+                for side in ('base', 'head')}
+        has_working_tree = WORKTREE in refs.values()
+        if has_working_tree and self.source_metadata(repo):
+            raise ValueError('Working tree comparisons are only available for local repositories.')
+        base, head = (WORKTREE if refs[side] == WORKTREE else self.repositories.resolve(repo, refs[side])
+                      for side in ('base', 'head'))
         if self.kicad_version == 'unavailable':
             raise ValueError('kicad-cli is unavailable. Install KiCad 9 or run the application in Docker.')
         resolved = {'repo': repo, 'project': project, 'base': base, 'head': head}
         resolved.update(self.source_metadata(repo))
-        key = {**resolved, 'pipeline': PIPELINE_VERSION, 'kicad': self.kicad_version}
-        identifier = hashlib.sha256(json.dumps(key, sort_keys=True).encode()).hexdigest()[:24]
-        with self.lock:
+        # Capture before enqueueing: edits made while waiting for the worker must
+        # never change the comparison or the contents represented by its ID.
+        with tempfile.TemporaryDirectory(prefix='worktree-', dir=self.data/'tmp') as temporary:
+            captured = Path(temporary)/'snapshot'
+            if has_working_tree:
+                resolved['working_tree'] = self.repositories.snapshot_working_tree(repo, captured)
+            key = {**resolved, 'pipeline': PIPELINE_VERSION, 'kicad': self.kicad_version}
+            if has_working_tree:
+                key['working_tree'] = {name: resolved['working_tree'][name] for name in ('digest', 'parent')}
+            identifier = hashlib.sha256(json.dumps(key, sort_keys=True).encode()).hexdigest()[:24]
             existing = self.store.job(identifier)
             if existing and existing['status'] in ('queued','running','ready'):
                 return existing
+            if has_working_tree:
+                work = self._artifact_path('work', identifier)
+                if work.is_symlink():
+                    work.unlink()
+                elif work.exists():
+                    shutil.rmtree(work)
+                work.mkdir(parents=True)
+                captured.rename(work/'working-tree')
             self.store.remember(repo)
             self.store.create(identifier, resolved)
             self.worker.submit(self.process, identifier, resolved)
@@ -240,13 +265,20 @@ class Application:
         try:
             progress('Preparing revisions')
             for path in (work, output):
+                if path == work and payload.get('working_tree'):
+                    continue
                 if path.is_symlink():
                     path.unlink()
                 elif path.exists():
                     shutil.rmtree(path)
             snapshots = {side: work/side for side in ('before','after')}
             for side, ref in (('before',payload['base']),('after',payload['head'])):
-                self.repositories.snapshot(payload['repo'], ref, snapshots[side])
+                if ref == WORKTREE:
+                    snapshots[side] = work/'working-tree'
+                    if not snapshots[side].is_dir() or snapshots[side].is_symlink():
+                        raise ValueError('The captured working tree is unavailable. Run the comparison again.')
+                else:
+                    self.repositories.snapshot(payload['repo'], ref, snapshots[side])
             component_diffs = {}
             for kind in ('sch','pcb'):
                 progress(f'Comparing components: {kind}')
