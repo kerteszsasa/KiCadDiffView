@@ -133,8 +133,9 @@ mozgatás, illesztés; fájl- és rajzlapválasztó, minden PCB-réteg kapcsoló
 A szokásos külső rétegek alapból bekapcsoltak; a belső/egyedi rétegek is elérhetők.
 A réteg neve melletti kijelölés felülre emeli az aktív réteget.
 
-**Overlay Auto:** a csúszka jobb oldalán az **Auto** jelölőnégyzet automatikusan
-oda-vissza mozgatja az Old/New átmenetet, irányonként 500 ms alatt. A jelenlegi
+**Overlay / Swipe Auto:** a csúszka jobb oldalán az **Auto** jelölőnégyzet automatikusan
+oda-vissza mozgatja az Old/New átmenetet, illetve a Swipe választóvonalát,
+irányonként 500 ms alatt. A jelenlegi
 pozícióból indul; kikapcsoláskor ott áll meg. Kézi csúsztatás, másik nézet vagy
 eredmény megnyitása, illetve a böngészőlap elrejtése leállítja az automatikát.
 

@@ -97,6 +97,10 @@ Publikus importált repóknál továbbra is csak commitok választhatók.
   együtt frissül. Kikapcsoláskor vagy kézi csúsztatáskor az aktuális helyen megáll;
   másik nézet/eredmény megnyitása és a böngészőlap elrejtése is leállítja.
   Az animáció a már betöltött képeket frissíti, a nézet újraépítése nélkül.
+- Swipe: a csúszka jobb oldalán ugyancsak **Auto** jelölőnégyzet mozgatja
+  oda-vissza a választóvonalat, irányonként 500 ms alatt. A jelenlegi pozícióból
+  indul, és az Overlay Auto kézi leállítási és nézetváltási szabályait követi.
+  A kivágások és a választóvonal a már betöltött képeken frissülnek.
 - Fájl-, rajzlap- és rétegválasztó, nagyítás, mozgatás, szinkronizált nézetek.
 - Minden PCB-réteg, belső és egyedi nevű rétegek is; külön ki-be kapcsolhatók.
 - Közös fizikai origó, vászon és lépték minden revízióhoz/réteghez.

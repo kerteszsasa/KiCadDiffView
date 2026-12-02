@@ -72,7 +72,8 @@ let zoom=1,pan={x:0,y:0},browseData:Browse|null=null,pollTimer:ReturnType<typeof
 let selectionLoading=false,lastJobStamp='';
 const expanded=new Set<string>();
 let resizeObserver:ResizeObserver|undefined;
-let blendFrame:number|undefined;
+let sliderFrame:number|undefined;
+let autoSliderMode:'overlay'|'swipe'|undefined;
 
 function workflowStatus(message:string,isError=false):void {get('workflow-status').textContent=message;get('workflow-status').classList.toggle('error-text',isError);}
 function updateGenerate():void {get<HTMLButtonElement>('generate').disabled=!repo||!value('project')||!value('base-ref').trim()||!value('head-ref').trim();}
@@ -162,7 +163,7 @@ async function deleteJob(job:Job):Promise<void>{
   catch(error){notify(errorMessage(error));}
 }
 async function selectJob(id:string,background=false):Promise<void>{
-  if(!background)stopAutoBlend();
+  if(!background)stopAutoSlider();
   const request=++jobRequest;selectedJob=id;selectionLoading=true;renderHistory();
   if(!background){manifest=null;show('welcome',false);show('result',false);show('job-progress',true);get('job-title').textContent='Loading comparison';get('job-message').textContent='';show('job-spinner',true);show('job-retry',false);store('kicaddiffview.job',id);history.replaceState(null,'',`#comparison=${encodeURIComponent(id)}`);}
   try{
@@ -301,7 +302,7 @@ function renderResult():void {
 function renderTab():void {
   document.querySelectorAll<HTMLButtonElement>('[data-tab]').forEach(node=>{const active=node.dataset.tab===tab;node.classList.toggle('active',active);node.setAttribute('aria-pressed',String(active));});
   show('graphic-panel',tab!=='components');show('components-panel',tab==='components');
-  if(tab==='components'){stopAutoBlend();renderComponents();return;}
+  if(tab==='components'){stopAutoSlider();renderComponents();return;}
   const files=manifest?.files.filter(file=>file.type===tab)??[],select=get<HTMLSelectElement>('file-select');select.replaceChildren();
   files.forEach(file=>select.append(option(file.name,file.id)));select.disabled=!files.length;
   if(!files.length)select.append(option('No graphics of this type',''));
@@ -372,34 +373,37 @@ function updateBlend():void {
     image.style.opacity=String((image.dataset.overlaySide==='before'?1-alpha:alpha)*layerOpacity);
   });
 }
-function stopAutoBlend():void {
-  if(blendFrame!==undefined)cancelAnimationFrame(blendFrame);
-  blendFrame=undefined;get<HTMLInputElement>('blend-auto').checked=false;
+function stopAutoSlider():void {
+  if(sliderFrame!==undefined)cancelAnimationFrame(sliderFrame);
+  sliderFrame=undefined;autoSliderMode=undefined;
+  get<HTMLInputElement>('blend-auto').checked=false;get<HTMLInputElement>('swipe-auto').checked=false;
 }
-function startAutoBlend():void {
-  stopAutoBlend();
-  const visible=()=>mode==='overlay'&&tab!=='components'&&!!manifest&&!get('result').hidden&&!document.hidden&&getItems().length>0;
+function startAutoSlider(slider:'blend'|'swipe'):void {
+  stopAutoSlider();
+  const expectedMode=slider==='blend'?'overlay':'swipe';
+  const visible=()=>mode===expectedMode&&tab!=='components'&&!!manifest&&!get('result').hidden&&!document.hidden&&getItems().length>0;
   if(!visible())return;
-  get<HTMLInputElement>('blend-auto').checked=true;
-  const started=performance.now(),initial=Math.min(100,Math.max(0,Number(value('blend'))))*5;
+  autoSliderMode=expectedMode;get<HTMLInputElement>(`${slider}-auto`).checked=true;
+  const started=performance.now(),initial=Math.min(100,Math.max(0,Number(value(slider))))*5;
   const animate=(timestamp:number):void=>{
-    if(!visible()){stopAutoBlend();return;}
+    if(!visible()){stopAutoSlider();return;}
     // A triangle wave gives a 500 ms traversal in each direction, even when
     // frames are delayed. Offset by the current slider position to avoid jumps.
     const phase=(initial+timestamp-started)%1000;
-    get<HTMLInputElement>('blend').value=String(Math.round((phase<=500?phase:1000-phase)/5));
-    updateBlend();blendFrame=requestAnimationFrame(animate);
+    get<HTMLInputElement>(slider).value=String(Math.round((phase<=500?phase:1000-phase)/5));
+    if(slider==='blend')updateBlend();else updateSwipe();
+    sliderFrame=requestAnimationFrame(animate);
   };
-  blendFrame=requestAnimationFrame(animate);
+  sliderFrame=requestAnimationFrame(animate);
 }
 function renderGraphics():void {
-  if(mode!=='overlay'||!manifest)stopAutoBlend();
+  if(!manifest||(autoSliderMode!==undefined&&mode!==autoSliderMode))stopAutoSlider();
   document.querySelectorAll<HTMLButtonElement>('[data-mode]').forEach(node=>{node.classList.toggle('active',node.dataset.mode===mode);node.setAttribute('aria-pressed',String(node.dataset.mode===mode));});
   show('blend-control',mode==='overlay');show('swipe-control',mode==='swipe');show('color-legend',mode==='colored');
   const viewer=get('viewer');viewer.replaceChildren();viewer.classList.toggle('side-by-side',mode==='side');resizeObserver?.disconnect();
   const file=currentFile(),items=getItems();
-  if(!file){stopAutoBlend();viewer.append(element('div','empty-view','This comparison has no graphics of this type.'));get('graphic-status').textContent='';return;}
-  if(!items.length){stopAutoBlend();viewer.append(element('div','empty-view',tab==='pcb'?'Select at least one layer to display.':'No sheet to display.'));get('graphic-status').textContent=file.path;return;}
+  if(!file){stopAutoSlider();viewer.append(element('div','empty-view','This comparison has no graphics of this type.'));get('graphic-status').textContent='';return;}
+  if(!items.length){stopAutoSlider();viewer.append(element('div','empty-view',tab==='pcb'?'Select at least one layer to display.':'No sheet to display.'));get('graphic-status').textContent=file.path;return;}
   if(mode==='side')viewer.append(makeViewport(items,'before'),makeViewport(items,'after'));else viewer.append(makeViewport(items));
   const missingOld=items.every(item=>!item.before),missingNew=items.every(item=>!item.after);
   get('graphic-status').textContent=`${file.path}${tab==='sch'?` · ${items[0].name}`:` · Layers: ${items.length}`}${missingOld?' · Old revision: sheet or layer absent':''}${missingNew?' · New revision: sheet or layer absent':''}`;
@@ -474,9 +478,11 @@ function bind():void {
   document.querySelectorAll<HTMLButtonElement>('[data-mode]').forEach(node=>node.addEventListener('click',()=>{mode=node.dataset.mode as Mode;renderGraphics();}));
   get('file-select').addEventListener('change',()=>{if(tab==='components')return;selectedFiles[tab]=value('file-select');selectFile();});get('page-select').addEventListener('change',()=>{pageId=value('page-select');resetView();renderGraphics();});
   get('layers-all').addEventListener('click',()=>{visibleLayers=new Set((currentFile()?.layers??[]).map(layer=>layer.id));renderLayers();renderGraphics();});get('layers-none').addEventListener('click',()=>{visibleLayers.clear();renderLayers();renderGraphics();});
-  get('blend').addEventListener('input',()=>{stopAutoBlend();updateBlend();});get('swipe').addEventListener('input',updateSwipe);
-  get('blend-auto').addEventListener('change',()=>{if(checked('blend-auto'))startAutoBlend();else stopAutoBlend();});
-  document.addEventListener('visibilitychange',()=>{if(document.hidden)stopAutoBlend();});
+  (['blend','swipe'] as const).forEach(slider=>{
+    get(slider).addEventListener('input',()=>{stopAutoSlider();if(slider==='blend')updateBlend();else updateSwipe();});
+    get(`${slider}-auto`).addEventListener('change',()=>{if(checked(`${slider}-auto`))startAutoSlider(slider);else stopAutoSlider();});
+  });
+  document.addEventListener('visibilitychange',()=>{if(document.hidden)stopAutoSlider();});
   get('zoom-in').addEventListener('click',()=>changeZoom(1.25));get('zoom-out').addEventListener('click',()=>changeZoom(.8));get('zoom-fit').addEventListener('click',resetView);
   document.querySelectorAll<HTMLButtonElement>('[data-component-type]').forEach(node=>node.addEventListener('click',()=>{componentType=node.dataset.componentType as Kind;renderComponents();}));
   get('component-query').addEventListener('input',debounce(renderComponents,120));['component-status','include-dnp','include-bom','include-placement','equal-fields'].forEach(id=>get(id).addEventListener('change',renderComponents));

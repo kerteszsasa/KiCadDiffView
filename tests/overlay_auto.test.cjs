@@ -42,6 +42,8 @@ const control=id=>ctx.document.getElementById(id);
 const images=()=>all(control('viewer')).filter(item=>item.tag==='img');
 function fire(id,event){assert.equal(typeof control(id).listeners[event],'function',`${id} has a ${event} handler`);control(id).listeners[event]();}
 function toggle(enabled){control('blend-auto').checked=enabled;fire('blend-auto','change');}
+function toggleSwipe(enabled){control('swipe-auto').checked=enabled;fire('swipe-auto','change');}
+function chooseMode(mode){modeButtons.find(n=>n.dataset.mode===mode).listeners.click();}
 function tick(time){now=time;const pending=[...frames.values()];frames.clear();pending.forEach(action=>action(time));}
 function close(actual,expected){assert.ok(Math.abs(Number(actual)-expected)<.00001,`${actual} should equal ${expected}`);}
 
@@ -79,4 +81,36 @@ assert.equal(frames.size,0);assert.equal(control('blend-auto').checked,false,'mi
 
 const html=fs.readFileSync(path.resolve(__dirname,'../frontend/index.html'),'utf8');
 assert.match(html,/<output id="blend-value">[^<]*<\/output>\s*<label[^>]*>\s*<input(?=[^>]*id="blend-auto")(?=[^>]*type="checkbox")[^>]*>\s*Auto\s*<\/label>/,'Auto checkbox sits to the right of slider output');
-console.log('PASS: Overlay Auto timing, existing image updates, manual override and animation cleanup');
+
+api._setup();chooseMode('swipe');control('swipe').value='0';
+const swipeImages=images(),swipeViewport=control('viewer').children[0];
+toggleSwipe(true);assert.equal(frames.size,1);
+tick(3925);assert.equal(control('swipe').value,'25');assert.equal(control('swipe-value').textContent,'25%');
+assert.equal(swipeViewport.querySelector('.swipe-before').style.clipPath,'inset(0 75% 0 0)');
+assert.equal(swipeViewport.querySelector('.swipe-after').style.clipPath,'inset(0 0 0 25%)');
+assert.equal(swipeViewport.querySelector('.swipe-divider').style.left,'25%');
+tick(4300);assert.equal(control('swipe').value,'100','Swipe traversal takes 500 ms');
+tick(4550);assert.equal(control('swipe').value,'50','Swipe reverses');
+tick(4800);assert.equal(control('swipe').value,'0','Swipe round trip takes 1000 ms');
+tick(7050);assert.equal(control('swipe').value,'50','Swipe tolerates delayed frames');
+assert.equal(images()[0],swipeImages[0]);assert.equal(images()[1],swipeImages[1]);
+assert.equal(control('viewer').children[0],swipeViewport,'Swipe updates without rebuilding the viewer');
+toggleSwipe(false);assert.equal(frames.size,0);assert.equal(control('swipe').value,'50');
+toggleSwipe(true);control('swipe').value='30';fire('swipe','input');
+assert.equal(frames.size,0);assert.equal(control('swipe-auto').checked,false,'manual Swipe stops Auto');
+assert.equal(swipeViewport.querySelector('.swipe-divider').style.left,'30%');
+
+api._setup('pcb');chooseMode('swipe');control('swipe').value='40';toggleSwipe(true);toggleSwipe(true);
+assert.equal(frames.size,1,'Swipe cannot create duplicate loops');
+tick(7350);assert.equal(control('swipe').value,'100','Swipe starts from current position');
+images().forEach(image=>close(image.style.opacity,.65));
+chooseMode('overlay');assert.equal(frames.size,0);assert.equal(control('swipe-auto').checked,false);
+toggle(true);chooseMode('swipe');assert.equal(frames.size,0);assert.equal(control('blend-auto').checked,false,'switching between animated modes stops previous animation');
+toggleSwipe(true);ctx.document.hidden=true;documentEvents.get('visibilitychange')();
+assert.equal(frames.size,0);assert.equal(control('swipe-auto').checked,false);
+ctx.document.hidden=false;toggleSwipe(true);tabButtons.find(n=>n.dataset.tab==='components').listeners.click();
+assert.equal(frames.size,0);assert.equal(control('swipe-auto').checked,false);
+api._setup();chooseMode('swipe');toggleSwipe(true);api._clear();
+assert.equal(frames.size,0);assert.equal(control('swipe-auto').checked,false);
+assert.match(html,/<output id="swipe-value">[^<]*<\/output>\s*<label[^>]*>\s*<input(?=[^>]*id="swipe-auto")(?=[^>]*type="checkbox")[^>]*>\s*Auto\s*<\/label>/,'Swipe Auto sits to the right of slider output');
+console.log('PASS: Overlay and Swipe Auto timing, existing image updates, manual override and animation cleanup');
